@@ -538,6 +538,9 @@
     .share-toggle-wrap {
       display: flex;
       justify-content: center;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
     }
 
     .control-buttons .btn {
@@ -801,6 +804,23 @@
       color: #1d4d58;
     }
 
+    .data-status {
+      margin-top: 10px;
+      min-height: 18px;
+      text-align: center;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: #1d4d58;
+    }
+
+    .data-status.error {
+      color: #b33b37;
+    }
+
+    .data-status.ok {
+      color: #1c8f43;
+    }
+
     #qrCode {
       display: flex;
       justify-content: center;
@@ -946,6 +966,11 @@
         align-items: stretch;
       }
 
+      .share-toggle-wrap {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
       .edit-toggle-wrap,
       .share-toggle-wrap,
       .control-buttons .btn {
@@ -1086,6 +1111,15 @@
             <i class="fa-solid fa-share-nodes"></i>
             <span>Share Card</span>
           </button>
+          <a
+            class="btn btn-copy"
+            href="https://drive.google.com/drive/folders/1APcsffBzoWyE__C1682nKjMYhmsMN41S"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <i class="fa-solid fa-file-lines"></i>
+            <span>Brochure</span>
+          </a>
         </div>
       </div>
 
@@ -1165,6 +1199,7 @@
 
       <section id="shareSection" class="share-section is-hidden reveal delay-6" aria-label="Share card section">
         <p class="share-title">Share Card</p>
+        <p id="dataStatus" class="data-status" aria-live="polite"></p>
         <div id="qrCode"></div>
         <div class="share-link-wrap">
           <a id="shareLinkDisplay" class="share-link" href="#" target="_blank" rel="noopener noreferrer">Open Profile</a>
@@ -1193,14 +1228,24 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script>
-    (function () {
-    const STORAGE_KEY = "atishProfiles";
-    const ACTIVE_PROFILE_KEY = "atishActiveProfileId";
+    (async function () {
+    const PROFILES_COLLECTION = "profiles";
     const ADMIN_SESSION_KEY = "atishAdminLoggedIn";
     const ADMIN_USERNAME = "Atish Renewable";
     const ADMIN_PASSWORD = "Atish1234";
     const CONTACT_EMAIL = "atishrenewables@gmail.com";
+    const firebaseConfig = {
+      apiKey: "AIzaSyBiyBYZk82TlgwtCd9xSphKj_Px7n1CVnk",
+      authDomain: "atish-renewables.firebaseapp.com",
+      projectId: "atish-renewables",
+      storageBucket: "atish-renewables.firebasestorage.app",
+      messagingSenderId: "550633376882",
+      appId: "1:550633376882:web:2bd1a1bbf85238348286eb",
+      measurementId: "G-N77FZY8FQJ"
+    };
     const defaults = {
       name: "ATISH RENEWABLE",
       role: "Solar EPC Engineer",
@@ -1250,6 +1295,7 @@
       copyFeedback: document.getElementById("copyFeedback"),
       qrFeedback: document.getElementById("qrFeedback"),
       saveFeedback: document.getElementById("saveFeedback"),
+      dataStatus: document.getElementById("dataStatus"),
       qrCode: document.getElementById("qrCode")
     };
 
@@ -1258,6 +1304,7 @@
     let cropper = null;
     let profiles = [];
     let currentProfileId = null;
+    let db = null;
 
     function sanitizeText(value, maxLength = 80) {
       return (value || "")
@@ -1293,8 +1340,61 @@
       });
     }
 
+    function ensureProfileId(profile, fallbackId = "") {
+      const existingId = sanitizeText(profile?.id || "", 80);
+      const backupId = sanitizeText(fallbackId || "", 80);
+      return existingId || backupId || createProfileId();
+    }
+
+    function getUniqueProfileName(baseName = defaults.name) {
+      const cleanBase = sanitizeText(baseName, 70) || defaults.name;
+      const existing = new Set(profiles.map((profile) => sanitizeText(profile.name, 70).toLowerCase()));
+      if (!existing.has(cleanBase.toLowerCase())) {
+        return cleanBase;
+      }
+
+      let index = 2;
+      while (existing.has(`${cleanBase} ${index}`.toLowerCase())) {
+        index += 1;
+      }
+      return `${cleanBase} ${index}`;
+    }
+
     function hasAdminAccess() {
       return isOwnerMode && isAdminLoggedIn;
+    }
+
+    function setDataStatus(message, type = "") {
+      if (!el.dataStatus) return;
+      el.dataStatus.textContent = message || "";
+      el.dataStatus.classList.remove("error", "ok");
+      if (type) {
+        el.dataStatus.classList.add(type);
+      }
+    }
+
+    function firebaseConfigReady() {
+      return Object.values(firebaseConfig).every((value) => value && !String(value).startsWith("YOUR_FIREBASE_"));
+    }
+
+    function initFirebase() {
+      if (!firebaseConfigReady()) {
+        setDataStatus("Configure Firebase keys to enable cloud profiles.", "error");
+        return false;
+      }
+
+      try {
+        if (!firebase.apps.length) {
+          firebase.initializeApp(firebaseConfig);
+        }
+        db = firebase.firestore();
+        console.log("[firebase] initialized", { hasDb: !!db, projectId: firebaseConfig.projectId });
+        return true;
+      } catch (error) {
+        console.error(error);
+        setDataStatus("Failed to initialize Firebase.", "error");
+        return false;
+      }
     }
 
     function formatPhoneDisplay(value) {
@@ -1307,9 +1407,20 @@
       return n ? `https://wa.me/91${n}` : "https://wa.me/91";
     }
 
-    function buildShareUrl(profileId) {
+    function slugifyName(value) {
+      const text = sanitizeText(value, 80).toLowerCase();
+      const slug = text
+        .replace(/[^a-z0-9\s-]/g, "")
+        .trim()
+        .replace(/\s+/g, "-")
+        .replace(/-+/g, "-");
+      return slug || "profile";
+    }
+
+    function buildShareUrl(profile) {
       const params = new URLSearchParams();
-      params.set("profile", profileId);
+      params.set("name", slugifyName(profile?.name || defaults.name));
+      params.set("view", "1");
       return `${window.location.origin}${window.location.pathname}?${params.toString()}`;
     }
 
@@ -1389,7 +1500,7 @@
       el.viewWhatsappBtn.href = waHref;
       el.emailLink.href = mailHref;
 
-      const shareUrl = buildShareUrl(profile.id);
+      const shareUrl = buildShareUrl(profile);
       el.shareLinkDisplay.href = shareUrl;
       el.shareLinkDisplay.textContent = "Open Profile";
       return shareUrl;
@@ -1409,28 +1520,111 @@
       currentProfile.phone = sanitizeNumber(el.whatsappInput.value);
     }
 
-    function saveProfilesToStorage() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(profiles));
+    async function fetchAllProfilesFromDb() {
+      if (!db) return [];
+      const snap = await db.collection(PROFILES_COLLECTION).get();
+      return snap.docs
+        .map((doc) => {
+          const data = doc.data() || {};
+          const normalized = sanitizeState(data);
+          normalized.id = ensureProfileId(normalized, doc.id);
+          return normalized;
+        })
+        .filter((profile) => !!profile.id)
+        .sort((a, b) => a.id.localeCompare(b.id));
     }
 
-    function loadProfilesFromStorage() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return [];
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) return [];
-        return parsed
-          .map((profile) => sanitizeState(profile))
-          .map((profile) => ({ ...profile, id: profile.id || createProfileId() }));
-      } catch {
-        return [];
+    async function fetchProfileBySlugFromDb(profileSlug) {
+      if (!db || !profileSlug) return null;
+      const slug = slugifyName(profileSlug);
+      const exact = await db
+        .collection(PROFILES_COLLECTION)
+        .where("slug", "==", slug)
+        .limit(1)
+        .get();
+      if (!exact.empty) {
+        const doc = exact.docs[0];
+        const normalized = sanitizeState(doc.data() || {});
+        normalized.id = ensureProfileId(normalized, doc.id);
+        return normalized;
       }
+
+      // Backward compatibility for existing docs without a slug field.
+      const allProfiles = await fetchAllProfilesFromDb();
+      return allProfiles.find((profile) => slugifyName(profile.name) === slug) || null;
     }
 
-    function loadProfileIdFromQuery() {
+    async function upsertProfileToDb(profile) {
+      if (!db) {
+        console.warn("[save] Firestore is not initialized. Skipping cloud save.");
+        return;
+      }
+
+      const safeProfile = sanitizeState(profile);
+      const profileId = safeProfile.id;
+      if (!profileId) {
+        throw new Error("Missing profileId while saving profile.");
+      }
+
+      const data = {
+        id: profileId,
+        slug: slugifyName(safeProfile.name),
+        name: safeProfile.name,
+        role: safeProfile.role,
+        phone: safeProfile.phone,
+        photo: safeProfile.photo
+      };
+
+      console.log("[save] upsertProfileToDb", { profileId, data });
+      await db.collection("profiles").doc(profileId).set(data, { merge: true });
+    }
+
+    async function createProfileInDb(profileInput = {}) {
+      if (!db) {
+        throw new Error("Firestore is not initialized.");
+      }
+
+      const baseProfile = sanitizeState({
+        ...defaults,
+        ...profileInput,
+        id: ""
+      });
+      const data = {
+        slug: slugifyName(baseProfile.name),
+        name: baseProfile.name,
+        role: baseProfile.role,
+        phone: baseProfile.phone,
+        photo: baseProfile.photo
+      };
+
+      console.log("[create] add profile request", data);
+      const docRef = await db.collection("profiles").add(data);
+      const profileId = sanitizeText(docRef.id, 80);
+      await db.collection("profiles").doc(profileId).set({ id: profileId }, { merge: true });
+
+      const createdProfile = sanitizeState({
+        id: profileId,
+        ...data
+      });
+      console.log("[create] profile created", { profileId, createdProfile });
+      return createdProfile;
+    }
+
+    async function deleteProfileFromDb(profileId) {
+      if (!db) return;
+      await db.collection(PROFILES_COLLECTION).doc(profileId).delete();
+    }
+
+    function loadProfileSlugFromQuery() {
       const params = new URLSearchParams(window.location.search);
-      const profileId = params.get("profile");
-      return profileId ? sanitizeText(profileId, 60) : null;
+      const profileName = params.get("name");
+      return profileName ? slugifyName(profileName) : null;
+    }
+
+    function loadViewOnlyModeFromQuery() {
+      const params = new URLSearchParams(window.location.search);
+      const value = (params.get("view") || "").trim().toLowerCase();
+      return value === "1" || value === "true" || value === "yes";
     }
 
     function renderProfileList() {
@@ -1505,27 +1699,34 @@
       });
     }
 
-    function deleteProfile(profileId) {
+    async function deleteProfile(profileId) {
       const target = getProfileById(profileId);
       if (!target) return;
 
       const shouldDelete = window.confirm(`Are you sure you want to delete "${target.name || "this profile"}"?`);
       if (!shouldDelete) return;
 
-      profiles = profiles.filter((profile) => profile.id !== profileId);
+      try {
+        await deleteProfileFromDb(profileId);
+        profiles = profiles.filter((profile) => profile.id !== profileId);
 
-      if (profiles.length === 0) {
-        const fallbackProfile = createDefaultProfile();
-        profiles.push(fallbackProfile);
+        if (profiles.length === 0) {
+          const fallbackProfile = createDefaultProfile();
+          profiles.push(fallbackProfile);
+          await upsertProfileToDb(fallbackProfile);
+        }
+
+        if (currentProfileId === profileId) {
+          currentProfileId = profiles[0].id;
+        }
+
+        setCurrentProfile(currentProfileId, false);
+        renderProfileList();
+        setDataStatus("Profile deleted.", "ok");
+      } catch (error) {
+        console.error(error);
+        setDataStatus("Failed to delete profile.", "error");
       }
-
-      if (currentProfileId === profileId) {
-        currentProfileId = profiles[0].id;
-      }
-
-      saveProfilesToStorage();
-      setCurrentProfile(currentProfileId, false);
-      renderProfileList();
     }
 
     function syncFormFromProfile(profile) {
@@ -1536,14 +1737,15 @@
     }
 
     function setCurrentProfile(profileId, openEdit = false) {
-      if (!getProfileById(profileId)) return;
-      currentProfileId = profileId;
+      const targetProfile = getProfileById(profileId) || profiles[0] || null;
+      if (!targetProfile) {
+        console.error("[profile] No profile available to select.");
+        return;
+      }
+
+      currentProfileId = targetProfile.id;
       const currentProfile = getCurrentProfile();
       if (!currentProfile) return;
-
-      if (isOwnerMode) {
-        localStorage.setItem(ACTIVE_PROFILE_KEY, currentProfileId);
-      }
 
       syncFormFromProfile(currentProfile);
       currentShareUrl = renderProfile(currentProfile);
@@ -1555,32 +1757,18 @@
       }
     }
 
-    function createNewProfile() {
-      const profile = createDefaultProfile();
-      profiles.push(profile);
-      saveProfilesToStorage();
-      setCurrentProfile(profile.id, true);
-    }
-
-    const profileIdFromQuery = loadProfileIdFromQuery();
-    const isViewerMode = profileIdFromQuery !== null;
+    const profileSlugFromQuery = loadProfileSlugFromQuery();
+    const shouldLoadProfileByName = profileSlugFromQuery !== null;
+    const isViewerMode = loadViewOnlyModeFromQuery();
     const isOwnerMode = !isViewerMode;
     let isAdminLoggedIn = isOwnerMode && localStorage.getItem(ADMIN_SESSION_KEY) === "1";
 
-    profiles = loadProfilesFromStorage();
-
-    if (profiles.length === 0) {
-      const initialProfile = createDefaultProfile();
-      profiles.push(initialProfile);
-      saveProfilesToStorage();
-    }
-
-    const storedActiveProfileId = localStorage.getItem(ACTIVE_PROFILE_KEY);
-    currentProfileId = isViewerMode ? profileIdFromQuery : (storedActiveProfileId || profiles[0].id);
-
-    if (!getProfileById(currentProfileId)) {
-      currentProfileId = profiles[0].id;
-    }
+    console.log("[mode] init", {
+      profileSlugFromQuery,
+      shouldLoadProfileByName,
+      isViewerMode,
+      isOwnerMode
+    });
 
     function setEditAccess(allowed) {
       const editNodes = [el.nameInput, el.roleInput, el.whatsappInput, el.photoInput, el.saveBtn, el.qrBtn];
@@ -1632,9 +1820,77 @@
 
     updateAdminUI();
     el.shareSection.classList.add("is-hidden");
-    renderProfileList();
     let currentShareUrl = "";
-    setCurrentProfile(currentProfileId, false);
+
+    const firebaseReady = initFirebase();
+    if (firebaseReady) {
+      console.log("[firebase] Verify Firestore rules allow read/write for this app path.");
+    }
+
+    if (firebaseReady) {
+      try {
+        setDataStatus("Loading profiles...", "");
+        if (isViewerMode) {
+          if (shouldLoadProfileByName) {
+            const selectedProfile = await fetchProfileBySlugFromDb(profileSlugFromQuery);
+            if (!selectedProfile) {
+              setDataStatus("Profile not found.", "error");
+            } else {
+              profiles = [selectedProfile];
+              currentProfileId = selectedProfile.id;
+              setCurrentProfile(currentProfileId, false);
+              setDataStatus("Profile loaded.", "ok");
+            }
+          } else {
+            profiles = await fetchAllProfilesFromDb();
+            if (profiles.length === 0) {
+              setDataStatus("No profiles available.", "error");
+            } else {
+              currentProfileId = profiles[0].id;
+              setCurrentProfile(currentProfileId, false);
+              setDataStatus("Profile loaded.", "ok");
+            }
+          }
+        } else {
+          profiles = await fetchAllProfilesFromDb();
+          if (profiles.length === 0) {
+            const initialProfile = createDefaultProfile();
+            await upsertProfileToDb(initialProfile);
+            profiles = [initialProfile];
+          }
+
+          profiles = profiles.map((profile) => ({
+            ...profile,
+            id: ensureProfileId(profile)
+          }));
+
+          if (shouldLoadProfileByName) {
+            const selectedOwnerProfile = profiles.find((profile) => slugifyName(profile.name) === profileSlugFromQuery);
+            currentProfileId = selectedOwnerProfile ? selectedOwnerProfile.id : profiles[0].id;
+          } else {
+            currentProfileId = profiles[0].id;
+          }
+
+          console.log("[profile] owner init", {
+            profileCount: profiles.length,
+            currentProfileId,
+            ids: profiles.map((p) => p.id)
+          });
+
+          renderProfileList();
+          setCurrentProfile(currentProfileId, false);
+          setDataStatus("Profiles synced.", "ok");
+        }
+      } catch (error) {
+        console.error("[profile] Firestore load failed", error);
+        setDataStatus(`Error loading profiles from Firestore: ${error?.message || "Unknown error"}`, "error");
+      }
+    } else {
+      profiles = [createDefaultProfile()];
+      currentProfileId = profiles[0].id;
+      renderProfileList();
+      setCurrentProfile(currentProfileId, false);
+    }
 
     function generateQR(url) {
       if (typeof QRCode === "undefined") {
@@ -1707,7 +1963,7 @@
       reader.readAsDataURL(file);
     });
 
-    el.cropSaveBtn.addEventListener("click", () => {
+    el.cropSaveBtn.addEventListener("click", async () => {
       if (!hasAdminAccess() || !cropper) return;
 
       const croppedCanvas = cropper.getCroppedCanvas({
@@ -1727,7 +1983,7 @@
 
       currentProfile.photo = croppedCanvas.toDataURL("image/png");
       currentShareUrl = renderProfile(currentProfile);
-      saveProfilesToStorage();
+      await upsertProfileToDb(currentProfile);
       syncShareArtifacts(currentShareUrl);
       renderProfileList();
       el.saveFeedback.textContent = "Profile Saved Successfully ✅";
@@ -1736,19 +1992,78 @@
       }, 2200);
     });
 
-    el.saveBtn.addEventListener("click", () => {
+    el.saveBtn.addEventListener("click", async () => {
       if (!hasAdminAccess()) return;
-      updateCurrentProfileFromInputs();
-      saveProfilesToStorage();
+
       const currentProfile = getCurrentProfile();
-      if (!currentProfile) return;
-      currentShareUrl = renderProfile(currentProfile);
-      syncShareArtifacts(currentShareUrl);
-      renderProfileList();
-      el.saveFeedback.textContent = "Profile Saved Successfully ✅";
-      setTimeout(() => {
-        el.saveFeedback.textContent = "";
-      }, 2200);
+      const fallbackProfileId = (profiles[0] && profiles[0].id) || "";
+      let profileId = ensureProfileId(currentProfile, currentProfileId || fallbackProfileId);
+      const name = sanitizeText(el.nameInput.value, 70);
+      const role = sanitizeText(el.roleInput.value, 80);
+      const phone = sanitizeNumber(el.whatsappInput.value);
+
+      console.log("[save] saveBtn click", {
+        profileId,
+        name,
+        role,
+        phone,
+        hasCurrentProfile: !!currentProfile
+      });
+
+      if (!profileId) {
+        profileId = createProfileId();
+        console.warn("[save] Generated fallback profileId", { profileId });
+      }
+
+      if (!db) {
+        console.error("[save] Firestore is not initialized.");
+        el.saveFeedback.textContent = "Save unavailable: Firestore not configured.";
+        setDataStatus("Firestore not initialized.", "error");
+        return;
+      }
+
+      const updatedProfile = sanitizeState({
+        id: profileId,
+        name: name || defaults.name,
+        role: role || defaults.role,
+        phone: phone || defaults.phone,
+        photo: currentProfile?.photo || defaults.photo
+      });
+
+      try {
+        const saveData = {
+          id: updatedProfile.id,
+          slug: slugifyName(updatedProfile.name),
+          name: updatedProfile.name,
+          role: updatedProfile.role,
+          phone: updatedProfile.phone,
+          photo: updatedProfile.photo
+        };
+
+        console.log("[save] firestore set", { profileId, saveData });
+        await db.collection("profiles").doc(profileId).set(saveData, { merge: true });
+
+        const profileIndex = profiles.findIndex((profile) => profile.id === profileId);
+        if (profileIndex >= 0) {
+          profiles[profileIndex] = updatedProfile;
+        } else {
+          profiles.push(updatedProfile);
+        }
+
+        currentProfileId = profileId;
+        currentShareUrl = renderProfile(updatedProfile);
+        syncShareArtifacts(currentShareUrl);
+        renderProfileList();
+        el.saveFeedback.textContent = "Profile Saved Successfully ✅";
+        setDataStatus("Profile updated in Firestore.", "ok");
+        setTimeout(() => {
+          el.saveFeedback.textContent = "";
+        }, 2200);
+      } catch (error) {
+        console.error("[save] Failed to save profile", error);
+        el.saveFeedback.textContent = "Save failed. Check console and try again.";
+        setDataStatus(`Failed to update profile: ${error?.message || "Unknown error"}`, "error");
+      }
     });
 
     el.qrBtn.addEventListener("click", () => {
@@ -1775,9 +2090,23 @@
       }
     });
 
-    el.createProfileBtn.addEventListener("click", () => {
+    el.createProfileBtn.addEventListener("click", async () => {
       if (!hasAdminAccess()) return;
-      createNewProfile();
+      try {
+        const profileName = getUniqueProfileName(defaults.name);
+        const createdProfile = await createProfileInDb({ name: profileName });
+        profiles.push(createdProfile);
+        setCurrentProfile(createdProfile.id, true);
+        el.saveFeedback.textContent = "New profile created successfully ✅";
+        setDataStatus("Profile created in Firestore.", "ok");
+        setTimeout(() => {
+          el.saveFeedback.textContent = "";
+        }, 2200);
+      } catch (error) {
+        console.error("[create] Failed to create profile", error);
+        el.saveFeedback.textContent = "Create failed. Check console and try again.";
+        setDataStatus(`Failed to create profile: ${error?.message || "Unknown error"}`, "error");
+      }
     });
 
     el.adminLoginBtn.addEventListener("click", () => {
