@@ -19,7 +19,8 @@
     ADMIN_USERNAME: "Atish Renewable",
     ADMIN_PASSWORD: "Atish1234",
     CONTACT_EMAIL: "atishrenewables@gmail.com",
-    QUOTE_MESSAGE: "Hello, I would like to get a solar quote.",
+    WEBSITE_URL: "https://www.atishrenewables.com/",
+    QUOTE_URL: "https://www.atishrenewables.com/contact",
     QR_DOWNLOAD_FILENAME: "ATISH_RENEWABLE.png",
     ASSETS,
     firebaseConfig: {

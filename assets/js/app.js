@@ -138,7 +138,7 @@
     if (el.whatsappBtn) el.whatsappBtn.href = waHref;
     if (el.connectWhatsappLink) el.connectWhatsappLink.href = waHref;
     if (el.getQuoteBtn) {
-      el.getQuoteBtn.href = `${waHref}?text=${encodeURIComponent(config.QUOTE_MESSAGE)}`;
+      el.getQuoteBtn.href = config.QUOTE_URL;
     }
     if (el.viewWhatsappBtn) el.viewWhatsappBtn.href = waHref;
     if (el.emailLink) el.emailLink.href = mailHref;
