@@ -125,12 +125,14 @@
 
     const safeName = utils.sanitizeText(profile.name || config.defaults.name, 70);
     const safeRole = utils.sanitizeText(profile.role || config.defaults.role, 80);
+    const displayName = safeName || config.defaults.name;
 
-    el.displayName.textContent = safeName || config.defaults.name;
+    el.displayName.textContent = displayName;
     el.displayRole.textContent = safeRole || config.defaults.role;
     if (el.displayPhone) el.displayPhone.textContent = utils.formatPhoneDisplay(cleanPhone);
     if (el.displayWhatsapp) el.displayWhatsapp.textContent = utils.formatPhoneDisplay(cleanPhone);
     el.profilePhoto.src = utils.resolvePhotoPath(profile.photo);
+    el.profilePhoto.alt = displayName;
 
     if (el.phoneLink) el.phoneLink.href = telHref;
     if (el.callNowBtn) el.callNowBtn.href = telHref;
